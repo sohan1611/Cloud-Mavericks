@@ -74,6 +74,19 @@ Optional email: verify a sender with `aws ses verify-email-identity --email-addr
 4. Withdraw it from the dashboard → **Withdrawn** with the reason.
 5. Bulk issue `sample/students.csv` → watch the Step Functions run.
 
+## Testing
+
+Manually tested the deployed website on a mobile phone using mobile data.
+
+- Confirmed the site loads over HTTPS and issuer sign-in works.
+- Issued a certificate and checked that the PDF opens.
+- Scanned the certificate QR code and checked the verification details.
+- Checked the original PDF and an edited copy on the verify page.
+- Withdrew a certificate and checked its status and reason.
+- Tested bulk certificate creation, an unknown certificate ID, and sign-out.
+
+Issue found: The certificate text appears tilted to the left, making the certificate look misaligned.
+
 ## Cleanup (after 16 December)
 
 ```powershell
