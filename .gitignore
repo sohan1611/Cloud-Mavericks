@@ -3,3 +3,5 @@ __pycache__/
 web/config.js
 .env
 *.pem
+TEAM-GUIDE.md
+Cloud-Mavericks-Team-Guide.pdf
