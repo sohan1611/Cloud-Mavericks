@@ -1,0 +1,281 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Real Paper - tamper-proof certificates with QR verification (AWS CodeQuest Track 4)
+
+Parameters:
+  SenderEmail:
+    Type: String
+    Default: ""
+    Description: SES-verified sender address. Leave empty to skip emails.
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 256
+    Timeout: 15
+    Environment:
+      Variables:
+        TABLE: !Ref CertTable
+        KEY_ID: !Ref SigningKey
+        BUCKET: !Ref SiteBucket
+        SITE_URL: !Sub "https://${Distribution.DomainName}"
+        SENDER: !Ref SenderEmail
+
+Resources:
+  # ---------- Data ----------
+  CertTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+
+  SigningKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Real Paper certificate signing key (private key never leaves KMS)
+      KeySpec: ECC_NIST_P256
+      KeyUsage: SIGN_VERIFY
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdmin
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action: "kms:*"
+            Resource: "*"
+
+  # ---------- Website + PDFs (private bucket behind CloudFront) ----------
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  SiteOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Real Paper
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            S3OriginConfig: { OriginAccessIdentity: "" }
+            OriginAccessControlId: !GetAtt SiteOAC.Id
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${SiteBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # ---------- Issuer sign-in ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-issuers"
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: false
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+
+  # ---------- API ----------
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 20
+      CorsConfiguration:
+        AllowOrigins:
+          - !Sub "https://${Distribution.DomainName}"
+          - http://localhost:8000
+        AllowHeaders: [authorization, content-type]
+        AllowMethods: [GET, POST, OPTIONS]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              audience:
+                - !Ref UserPoolClient
+
+  IssueFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.issue
+      Policies:
+        - DynamoDBWritePolicy: { TableName: !Ref CertTable }
+        - S3WritePolicy: { BucketName: !Ref SiteBucket }
+        - Version: "2012-10-17"
+          Statement:
+            - { Effect: Allow, Action: kms:Sign, Resource: !GetAtt SigningKey.Arn }
+            - { Effect: Allow, Action: ses:SendEmail, Resource: "*" }
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: /certs, Method: POST } }
+
+  ListFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.list_certs
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref CertTable }
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: /certs, Method: GET } }
+
+  RevokeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.revoke
+      Policies:
+        - DynamoDBWritePolicy: { TableName: !Ref CertTable }
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: /certs/{id}/revoke, Method: POST } }
+
+  VerifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.verify
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref CertTable }
+        - Version: "2012-10-17"
+          Statement:
+            - { Effect: Allow, Action: kms:Verify, Resource: !GetAtt SigningKey.Arn }
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /verify/{id}
+            Method: GET
+            Auth: { Authorizer: NONE }
+
+  BulkStartFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.bulk_start
+      Environment:
+        Variables:
+          BULK_ARN: !Ref BulkStateMachine
+      Policies:
+        - StepFunctionsExecutionPolicy: { StateMachineName: !GetAtt BulkStateMachine.Name }
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: /bulk, Method: POST } }
+
+  BulkRowFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.bulk_row
+      Timeout: 30
+      Policies:
+        - DynamoDBWritePolicy: { TableName: !Ref CertTable }
+        - S3WritePolicy: { BucketName: !Ref SiteBucket }
+        - Version: "2012-10-17"
+          Statement:
+            - { Effect: Allow, Action: kms:Sign, Resource: !GetAtt SigningKey.Arn }
+            - { Effect: Allow, Action: ses:SendEmail, Resource: "*" }
+
+  BulkStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref BulkRowFunction }
+      DefinitionSubstitutions:
+        BulkRowArn: !GetAtt BulkRowFunction.Arn
+      Definition:
+        Comment: Issue one signed certificate per CSV row
+        StartAt: IssueEach
+        States:
+          IssueEach:
+            Type: Map
+            ItemsPath: "$.rows"
+            MaxConcurrency: 5
+            ItemSelector:
+              "row.$": "$$.Map.Item.Value"
+              "meta.$": "$.meta"
+              "owner.$": "$.owner"
+            ItemProcessor:
+              ProcessorConfig: { Mode: INLINE }
+              StartAt: Issue
+              States:
+                Issue:
+                  Type: Task
+                  Resource: "arn:aws:states:::lambda:invoke"
+                  Parameters:
+                    FunctionName: "${BulkRowArn}"
+                    "Payload.$": "$"
+                  OutputPath: "$.Payload"
+                  Retry:
+                    - ErrorEquals: [Lambda.TooManyRequestsException, Lambda.ServiceException, Lambda.SdkClientException]
+                      IntervalSeconds: 2
+                      MaxAttempts: 3
+                      BackoffRate: 2
+                  End: true
+            End: true
+
+Outputs:
+  SiteUrl:
+    Value: !Sub "https://${Distribution.DomainName}"
+  ApiUrl:
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
+  Region:
+    Value: !Ref AWS::Region
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  BucketName:
+    Value: !Ref SiteBucket
+  DistributionId:
+    Value: !Ref Distribution

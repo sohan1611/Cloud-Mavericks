@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real Paper · Verify a certificate</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo">Real<span>Paper</span></div>
+  <nav><a href="index.html">Issuer sign in</a></nav>
+</header>
+<main>
+  <section class="card">
+    <h2>Verify a certificate</h2>
+    <p class="sub">Scan the QR code on a certificate, or type its ID. No sign-in needed.</p>
+    <form id="idForm" class="row" style="margin:0">
+      <input id="certId" placeholder="Certificate ID, e.g. 3f9a1c2b7d4e" style="flex:1;min-width:220px;margin:0" required>
+      <button>Check</button>
+    </form>
+  </section>
+  <section id="result" class="card hidden"></section>
+  <section id="fileCard" class="card hidden">
+    <h2>Check a PDF file</h2>
+    <p class="sub">Got a copy by email or WhatsApp? Pick it here. It is checked in your browser and never uploaded.</p>
+    <input id="pdfFile" type="file" accept="application/pdf">
+    <p id="fileMsg" class="msg"></p>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="verify.js"></script>
+</body>
+</html>

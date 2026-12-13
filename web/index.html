@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real Paper · Issuer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo">Real<span>Paper</span></div>
+  <nav><a href="verify.html">Verify a certificate</a><a href="#" id="logout" class="hidden">Sign out</a></nav>
+</header>
+<main>
+  <section id="login" class="card narrow hidden">
+    <h2>Issuer sign in</h2>
+    <p class="sub">Only trusted club and college accounts can issue certificates.</p>
+    <form id="loginForm">
+      <label>Username<input name="u" required autocomplete="username"></label>
+      <label style="margin-top:10px">Password<input name="p" type="password" required autocomplete="current-password"></label>
+      <div class="row"><button>Sign in</button><span class="msg" id="loginMsg"></span></div>
+    </form>
+  </section>
+
+  <section id="issueCard" class="card hidden">
+    <h2>Issue a certificate</h2>
+    <p class="sub">Signed with AWS KMS. The email is only used to send it and is never stored.</p>
+    <form id="issueForm">
+      <div class="grid">
+        <label>Recipient name<input name="name" required maxlength="80"></label>
+        <label>Event<input name="event" required maxlength="80"></label>
+        <label>Issued by (club / office)<input name="issuer" required maxlength="80"></label>
+        <label>Date<input name="date" type="date" required></label>
+        <label>Email (optional)<input name="email" type="email" maxlength="120"></label>
+      </div>
+      <div class="row"><button>Issue &amp; sign</button><span class="msg" id="issueMsg"></span></div>
+    </form>
+  </section>
+
+  <section id="bulkCard" class="card hidden">
+    <h2>Bulk issue from a name list</h2>
+    <p class="sub">One <code>name,email</code> per line (email optional). AWS Step Functions issues each one.</p>
+    <form id="bulkForm">
+      <div class="grid">
+        <label>Event<input name="event" required maxlength="80"></label>
+        <label>Issued by<input name="issuer" required maxlength="80"></label>
+        <label>Date<input name="date" type="date" required></label>
+        <label>CSV file<input id="csvFile" type="file" accept=".csv,text/csv"></label>
+      </div>
+      <label style="margin-top:10px">…or paste names<textarea name="csv" placeholder="name,email&#10;Aarav Sharma,&#10;Diya Patel,"></textarea></label>
+      <div class="row"><button>Start bulk issue</button><span class="msg" id="bulkMsg"></span></div>
+    </form>
+  </section>
+
+  <section id="listCard" class="card hidden">
+    <div class="row" style="margin:0 0 10px;justify-content:space-between">
+      <h2 style="margin:0">Your certificates</h2>
+      <button class="ghost" id="refresh">Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Event</th><th>Date</th><th>Status</th><th></th></tr></thead>
+        <tbody id="rows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
