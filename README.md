@@ -4,6 +4,8 @@
 
 **Live demo:** https://main.d3492n5vlo1oi1.amplifyapp.com · **Verify page:** https://main.d3492n5vlo1oi1.amplifyapp.com/verify.html
 
+**Judge demo login** (issuer dashboard): username `judge` · password `judge123`. It is a demo-only account with made-up data; it can only see and withdraw certificates it issued. The verify page needs no login.
+
 - **Problem:** event certificates and letters are easy to fake in any PDF editor, and checking one means emailing the club and waiting.
 - **Idea:** every certificate is digitally signed with AWS KMS and carries a QR code. Anyone can scan it and see **Genuine**, **Tampered** or **Withdrawn** in a second, with no sign-in.
 - **Who it helps:** clubs and college offices (issue fast), students (proof that's trusted), recruiters (instant check).
