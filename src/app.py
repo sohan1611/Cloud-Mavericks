@@ -51,6 +51,10 @@ def owner_of(event):
     return event["requestContext"]["authorizer"]["jwt"]["claims"]["sub"]
 
 
+def api_url_of(event):
+    return f"https://{event['requestContext']['domainName']}"
+
+
 def clean(value, limit=80):
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
@@ -74,8 +78,8 @@ def public(item):
     return {k: item[k] for k in PUBLIC_FIELDS if k in item}
 
 
-def send_email(to, rec):
-    pdf_url = f"{SITE_URL}/certs/{rec['id']}.pdf"
+def send_email(to, rec, api_url):
+    pdf_url = f"{api_url}/pdf/{rec['id']}"
     verify_url = f"{SITE_URL}/verify.html?id={rec['id']}"
     text = (
         f"Hi {rec['name']},\n\n{rec['issuer']} has issued you a certificate for {rec['event']}.\n\n"
@@ -88,7 +92,7 @@ def send_email(to, rec):
     )
 
 
-def issue_one(data, owner):
+def issue_one(data, owner, api_url):
     """Build PDF -> hash it -> sign with KMS -> store PDF in S3 and record in DynamoDB -> optional email."""
     rec = validate(data)
     rec["id"] = uuid.uuid4().hex[:12]
@@ -105,9 +109,11 @@ def issue_one(data, owner):
     if email and SENDER:
         if not EMAIL_RE.match(email):
             result["email"] = "skipped: invalid address"
+        elif not api_url:
+            result["email"] = "skipped: API URL unavailable"
         else:
             try:
-                send_email(email, rec)
+                send_email(email, rec, api_url)
                 result["email"] = "sent"
             except ClientError as e:
                 result["email"] = "failed: " + e.response["Error"]["Message"]
@@ -117,7 +123,7 @@ def issue_one(data, owner):
 # ---------- handlers ----------
 def issue(event, _ctx):
     try:
-        return resp(201, issue_one(body_of(event), owner_of(event)))
+        return resp(201, issue_one(body_of(event), owner_of(event), api_url_of(event)))
     except ValueError as e:
         return resp(400, {"error": str(e)})
 
@@ -177,6 +183,25 @@ def verify(event, _ctx):
     return resp(200, out)
 
 
+def pdf_link(event, _ctx):
+    cid = ((event.get("pathParameters") or {}).get("id") or "").lower()
+    if not ID_RE.fullmatch(cid):
+        return resp(404, {"error": "Not found"})
+    if not table.get_item(Key={"id": cid}, ConsistentRead=True).get("Item"):
+        return resp(404, {"error": "Not found"})
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": BUCKET,
+            "Key": f"certs/{cid}.pdf",
+            "ResponseContentType": "application/pdf",
+            "ResponseContentDisposition": f'inline; filename="certificate-{cid}.pdf"',
+        },
+        ExpiresIn=300,
+    )
+    return {"statusCode": 302, "headers": {"location": url}}
+
+
 def bulk_start(event, _ctx):
     try:
         data = body_of(event)
@@ -193,6 +218,7 @@ def bulk_start(event, _ctx):
         return resp(400, {"error": "No names found. Use one 'name,email' per line."})
     if len(rows) > MAX_BULK:
         return resp(400, {"error": f"Max {MAX_BULK} rows per upload"})
+    meta["api"] = api_url_of(event)
     run = boto3.client("stepfunctions").start_execution(
         stateMachineArn=os.environ["BULK_ARN"],
         input=json.dumps({"owner": owner_of(event), "meta": meta, "rows": rows}),
@@ -203,7 +229,8 @@ def bulk_start(event, _ctx):
 def bulk_row(event, _ctx):
     """Called by Step Functions for each CSV row."""
     try:
-        cert = issue_one({**event["meta"], **event["row"]}, event["owner"])
+        meta = event["meta"]
+        cert = issue_one({**meta, **event["row"]}, event["owner"], meta.get("api"))
         return {"ok": True, "id": cert["id"], "email": cert.get("email", "")}
     except ValueError as e:
         return {"ok": False, "name": event["row"].get("name"), "error": str(e)}

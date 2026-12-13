@@ -39,7 +39,7 @@ function render(c) {
       <dt>Date</dt><dd>${esc(c.date)}</dd>${withdrawn}
       <dt>Certificate ID</dt><dd>${esc(c.id)}</dd>
     </dl>
-    <div class="row"><a href="certs/${esc(c.id)}.pdf" target="_blank">Download the original PDF</a></div>`;
+    <div class="row"><a href="${C.apiUrl}/pdf/${esc(c.id)}" target="_blank">Download the original PDF</a></div>`;
   }
   $("#result").innerHTML = html;
   $("#fileCard").classList.toggle("hidden", !c.pdf_sha256);
