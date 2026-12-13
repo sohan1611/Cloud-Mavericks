@@ -5,3 +5,4 @@ web/config.js
 *.pem
 TEAM-GUIDE.md
 Cloud-Mavericks-Team-Guide.pdf
+.agents/

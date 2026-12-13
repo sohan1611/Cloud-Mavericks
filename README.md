@@ -2,6 +2,10 @@
 
 **AWS CodeQuest 2026 · Track 4: Real Paper**
 
+**Live demo:** https://main.d3492n5vlo1oi1.amplifyapp.com · **Verify page:** https://main.d3492n5vlo1oi1.amplifyapp.com/verify.html
+
+**Judge demo login** (issuer dashboard): username `judge` · password `judge123`. It is a demo-only account with made-up data; it can only see and withdraw certificates it issued. The verify page needs no login.
+
 - **Problem:** event certificates and letters are easy to fake in any PDF editor, and checking one means emailing the club and waiting.
 - **Idea:** every certificate is digitally signed with AWS KMS and carries a QR code. Anyone can scan it and see **Genuine**, **Tampered** or **Withdrawn** in a second, with no sign-in.
 - **Who it helps:** clubs and college offices (issue fast), students (proof that's trusted), recruiters (instant check).
@@ -19,34 +23,39 @@
 flowchart LR
   I[Issuer browser] -- sign in --> COG[Cognito]
   I -- JWT --> API[API Gateway HTTP API]
-  P[Anyone scanning QR] --> CF[CloudFront]
-  CF --> S3[(S3: website + PDFs)]
-  P -- GET /verify/id --> API
+  I --> HOST[Amplify Hosting]
+  P[Anyone scanning QR] --> HOST
+  P -- GET /verify/id or /pdf/id --> API
   API --> L1[Lambda issue]
   API --> L2[Lambda verify]
   API --> L3[Lambda list / withdraw]
   API --> L4[Lambda bulk start] --> SF[Step Functions Map] --> L5[Lambda per row]
+  API --> L6[Lambda PDF link]
   L1 & L5 -- Sign --> KMS[KMS ECC P-256 key]
   L2 -- Verify --> KMS
   L1 & L5 --> DDB[(DynamoDB)]
-  L1 & L5 --> S3
+  L1 & L5 --> S3[(S3: private PDFs)]
   L1 & L5 --> SES[SES email]
-  L2 & L3 --> DDB
+  L2 & L3 & L6 --> DDB
+  L6 -- Redirects browser with presigned link --> S3
 ```
 
 **Issue flow:** form → API Gateway (Cognito JWT checked) → Lambda builds the PDF with a QR code → SHA-256 of the PDF → KMS signs `{id, name, event, issuer, date, pdf_sha256}` → PDF to S3, record + signature to DynamoDB → optional SES email.
-**Verify flow:** QR → CloudFront page → `GET /verify/{id}` → Lambda reads DynamoDB → KMS `Verify` → Genuine / Tampered / Withdrawn.
+
+**Verify flow:** QR → Amplify Hosting verify page → `GET /verify/{id}` → Lambda reads DynamoDB → KMS `Verify` → Genuine / Tampered / Withdrawn.
+
+**PDF flow:** The dashboard, verify page, and email link to `GET /pdf/{id}`. PDFs are served via a short-lived S3 presigned link from a Lambda.
 
 ## AWS services
 
 | Service | Job |
 |---|---|
 | API Gateway (HTTP API) | REST endpoints, JWT authorizer, throttling |
-| Lambda (Python 3.14, arm64) | Issue, verify, list, withdraw, bulk |
+| Lambda (Python 3.14, arm64) | Issue, verify, list, withdraw, bulk, PDF links |
 | DynamoDB | Certificate records (on-demand) |
 | KMS | Asymmetric signing key; private key never leaves KMS |
-| S3 | Private bucket for the website and certificate PDFs |
-| CloudFront | HTTPS website + PDF delivery (Origin Access Control) |
+| S3 | Private bucket for certificate PDFs |
+| Amplify Hosting | HTTPS hosting for the issuer dashboard and verify page |
 | Cognito | Issuer accounts; only admins can create them |
 | Step Functions | Bulk issue: one Lambda call per CSV row, with retries |
 | SES | Emails the certificate link to the recipient |
@@ -59,7 +68,7 @@ Cost: fully serverless and pay-per-use; the KMS key is about US$1/month.
 Needs: AWS account, [AWS CLI](https://aws.amazon.com/cli/), [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html), Python 3.14.
 
 ```powershell
-aws configure                 # IAM user keys, region ap-south-1
+aws login --region ap-southeast-2   # sign in with your AWS console account
 ./deploy.ps1                  # builds, deploys, uploads the website, prints the URL
 ./create-user.ps1 -Username judge -Password "Judge2026demo"
 ```
@@ -90,7 +99,9 @@ Issue found: The certificate text appears tilted to the left, making the certifi
 ## Cleanup (after 16 December)
 
 ```powershell
-aws s3 rm s3://<BucketName> --recursive
+$certBucket = aws cloudformation describe-stack-resource --stack-name real-paper --logical-resource-id CertBucket `
+  --region ap-southeast-2 --query "StackResourceDetail.PhysicalResourceId" --output text
+aws s3 rm "s3://$certBucket" --recursive --region ap-southeast-2
 sam delete --stack-name real-paper
 ```
 

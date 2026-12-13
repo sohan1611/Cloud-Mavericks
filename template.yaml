@@ -19,8 +19,8 @@ Globals:
       Variables:
         TABLE: !Ref CertTable
         KEY_ID: !Ref SigningKey
-        BUCKET: !Ref SiteBucket
-        SITE_URL: !Sub "https://${Distribution.DomainName}"
+        BUCKET: !Ref CertBucket
+        SITE_URL: !Sub "https://main.${WebApp.DefaultDomain}"
         SENDER: !Ref SenderEmail
 
 Resources:
@@ -50,8 +50,7 @@ Resources:
             Action: "kms:*"
             Resource: "*"
 
-  # ---------- Website + PDFs (private bucket behind CloudFront) ----------
-  SiteBucket:
+  CertBucket:
     Type: AWS::S3::Bucket
     Properties:
       PublicAccessBlockConfiguration:
@@ -60,49 +59,19 @@ Resources:
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
 
-  SiteOAC:
-    Type: AWS::CloudFront::OriginAccessControl
+  # ---------- Website ----------
+  WebApp:
+    Type: AWS::Amplify::App
     Properties:
-      OriginAccessControlConfig:
-        Name: !Sub "${AWS::StackName}-oac"
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
+      Name: !Sub "${AWS::StackName}-web"
+      Platform: WEB
 
-  Distribution:
-    Type: AWS::CloudFront::Distribution
+  WebBranch:
+    Type: AWS::Amplify::Branch
     Properties:
-      DistributionConfig:
-        Enabled: true
-        Comment: Real Paper
-        DefaultRootObject: index.html
-        HttpVersion: http2
-        PriceClass: PriceClass_200
-        Origins:
-          - Id: site
-            DomainName: !GetAtt SiteBucket.RegionalDomainName
-            S3OriginConfig: { OriginAccessIdentity: "" }
-            OriginAccessControlId: !GetAtt SiteOAC.Id
-        DefaultCacheBehavior:
-          TargetOriginId: site
-          ViewerProtocolPolicy: redirect-to-https
-          Compress: true
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
-
-  SiteBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref SiteBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: cloudfront.amazonaws.com }
-            Action: s3:GetObject
-            Resource: !Sub "${SiteBucket.Arn}/*"
-            Condition:
-              StringEquals:
-                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+      AppId: !GetAtt WebApp.AppId
+      BranchName: main
+      Stage: PRODUCTION
 
   # ---------- Issuer sign-in ----------
   UserPool:
@@ -135,7 +104,7 @@ Resources:
         ThrottlingRateLimit: 20
       CorsConfiguration:
         AllowOrigins:
-          - !Sub "https://${Distribution.DomainName}"
+          - !Sub "https://main.${WebApp.DefaultDomain}"
           - http://localhost:8000
         AllowHeaders: [authorization, content-type]
         AllowMethods: [GET, POST, OPTIONS]
@@ -156,7 +125,7 @@ Resources:
       Handler: app.issue
       Policies:
         - DynamoDBWritePolicy: { TableName: !Ref CertTable }
-        - S3WritePolicy: { BucketName: !Ref SiteBucket }
+        - S3WritePolicy: { BucketName: !Ref CertBucket }
         - Version: "2012-10-17"
           Statement:
             - { Effect: Allow, Action: kms:Sign, Resource: !GetAtt SigningKey.Arn }
@@ -200,6 +169,16 @@ Resources:
             Method: GET
             Auth: { Authorizer: NONE }
 
+  PdfFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.pdf_link
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref CertBucket }
+        - DynamoDBReadPolicy: { TableName: !Ref CertTable }
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: "/pdf/{id}", Method: GET, Auth: { Authorizer: NONE } } }
+
   BulkStartFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -219,7 +198,7 @@ Resources:
       Timeout: 30
       Policies:
         - DynamoDBWritePolicy: { TableName: !Ref CertTable }
-        - S3WritePolicy: { BucketName: !Ref SiteBucket }
+        - S3WritePolicy: { BucketName: !Ref CertBucket }
         - Version: "2012-10-17"
           Statement:
             - { Effect: Allow, Action: kms:Sign, Resource: !GetAtt SigningKey.Arn }
@@ -266,7 +245,7 @@ Resources:
 
 Outputs:
   SiteUrl:
-    Value: !Sub "https://${Distribution.DomainName}"
+    Value: !Sub "https://main.${WebApp.DefaultDomain}"
   ApiUrl:
     Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
   Region:
@@ -275,7 +254,5 @@ Outputs:
     Value: !Ref UserPool
   UserPoolClientId:
     Value: !Ref UserPoolClient
-  BucketName:
-    Value: !Ref SiteBucket
-  DistributionId:
-    Value: !Ref Distribution
+  AmplifyAppId:
+    Value: !GetAtt WebApp.AppId

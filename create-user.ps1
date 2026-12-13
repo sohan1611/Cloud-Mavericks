@@ -2,7 +2,7 @@
 # Usage: ./create-user.ps1 -Username judge -Password "Judge2026demo"
 param([Parameter(Mandatory)][string]$Username, [Parameter(Mandatory)][string]$Password)
 $ErrorActionPreference = "Stop"
-$region = "ap-south-1"
+$region = "ap-southeast-2"
 $pool = aws cloudformation describe-stacks --stack-name real-paper --region $region `
   --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text
 aws cognito-idp admin-create-user --user-pool-id $pool --username $Username --message-action SUPPRESS --region $region | Out-Null

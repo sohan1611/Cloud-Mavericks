@@ -56,7 +56,7 @@ async function load() {
         <td>${esc(c.name)}</td><td>${esc(c.event)}</td><td>${esc(c.date)}</td>
         <td><span class="pill ${esc(c.status)}">${c.status === "VALID" ? "Valid" : "Withdrawn"}</span></td>
         <td><div class="row">
-          <a href="certs/${esc(c.id)}.pdf" target="_blank">PDF</a>
+          <a href="${C.apiUrl}/pdf/${esc(c.id)}" target="_blank">PDF</a>
           <a href="verify.html?id=${esc(c.id)}" target="_blank">Verify</a>
           ${c.status === "VALID" ? `<button class="danger" data-id="${esc(c.id)}">Withdraw</button>` : ""}
         </div></td>
@@ -79,7 +79,7 @@ $("#issueForm").addEventListener("submit", (e) => {
     e.target.name.value = ""; e.target.email.value = "";
     load();
     const mail = c.email ? ` · email ${esc(c.email)}` : "";
-    return `Issued ✓ <a href="certs/${esc(c.id)}.pdf" target="_blank">Open PDF</a> · <a href="verify.html?id=${esc(c.id)}" target="_blank">Verify page</a>${mail}`;
+    return `Issued ✓ <a href="${C.apiUrl}/pdf/${esc(c.id)}" target="_blank">Open PDF</a> · <a href="verify.html?id=${esc(c.id)}" target="_blank">Verify page</a>${mail}`;
   });
 });
 
